@@ -94,7 +94,7 @@ function resolveProviderName(user: User): 'google' | 'password' {
 }
 
 export async function syncUserProfileDocument(user: User): Promise<void> {
-  if (!user.emailVerified || !user.email) {
+  if (!db || !user.emailVerified || !user.email) {
     return;
   }
   const path = `users/${user.uid}`;
@@ -141,6 +141,9 @@ export function subscribeUserProjects(
   onProjects: (projects: SavedProject[]) => void,
   onSyncError?: (error: unknown) => void
 ): () => void {
+  if (!db) {
+    return () => {};
+  }
   const path = `users/${user.uid}/projects`;
   const projectsRef = collection(db, 'users', user.uid, 'projects');
   const q = query(projectsRef, where('ownerId', '==', user.uid));
@@ -184,7 +187,7 @@ export async function saveCloudProject(
   user: User,
   project: SavedProject
 ): Promise<void> {
-  if (!user.emailVerified) {
+  if (!db || !user.emailVerified) {
     return;
   }
   await syncUserProfileDocument(user);
@@ -224,7 +227,7 @@ export async function deleteCloudProject(
   user: User,
   projectId: string
 ): Promise<void> {
-  if (!user.emailVerified) {
+  if (!db || !user.emailVerified) {
     return;
   }
   const path = `users/${user.uid}/projects/${projectId}`;

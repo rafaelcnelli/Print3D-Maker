@@ -190,6 +190,8 @@ export function mapFirebaseAuthError(error: unknown): string {
       return 'Este domínio ainda não está autorizado para login no Firebase Authentication.';
     case 'auth/account-exists-with-different-credential':
       return 'Já existe uma conta cadastrada com este e-mail usando outro método de acesso.';
+    case 'auth/firebase-not-configured':
+      return 'A autenticação Firebase não está configurada nesta publicação. Use "Explorar sem conta (modo local)" ou configure as variáveis VITE_FIREBASE_*.';
     default:
       return 'Não foi possível concluir a autenticação. Tente novamente em instantes.';
   }

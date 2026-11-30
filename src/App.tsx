@@ -214,8 +214,8 @@ export default function App() {
       return true;
     }
   });
-  const [currentUser, setCurrentUser] = useState<User | null>(() => auth.currentUser);
-  const [authLoading, setAuthLoading] = useState(true);
+  const [currentUser, setCurrentUser] = useState<User | null>(() => auth?.currentUser ?? null);
+  const [authLoading, setAuthLoading] = useState(() => Boolean(auth));
   const [showPWAInstallModal, setShowPWAInstallModal] = useState(false);
   const [savedProjects, setSavedProjects] = useState<SavedProject[]>([]);
   const [activeSavedProjectId, setActiveSavedProjectId] = useState<string | null>(null);
@@ -336,6 +336,10 @@ export default function App() {
   // Listen to Firebase Auth state and auto-enter studio on initial signed-in boot
   const initialAuthHandledRef = useRef(false);
   useEffect(() => {
+    if (!auth) {
+      setAuthLoading(false);
+      return;
+    }
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       setCurrentUser(user);
       setAuthLoading(false);
@@ -852,6 +856,9 @@ export default function App() {
   );
 
   const handleSignInWithGoogle = useCallback(async () => {
+    if (!auth || !googleProvider) {
+      throw { code: 'auth/firebase-not-configured' };
+    }
     const credential = await signInWithPopup(auth, googleProvider);
     if (credential.user.emailVerified) {
       void syncUserProfileDocument(credential.user).catch(() => {});
@@ -864,6 +871,9 @@ export default function App() {
 
   const handleLoginWithEmail = useCallback(
     async (email: string, password: string) => {
+      if (!auth) {
+        throw { code: 'auth/firebase-not-configured' };
+      }
       const credential = await signInWithEmailAndPassword(auth, email, password);
       if (credential.user.emailVerified) {
         void syncUserProfileDocument(credential.user).catch(() => {});
@@ -878,6 +888,9 @@ export default function App() {
 
   const handleRegisterWithEmail = useCallback(
     async (displayName: string, email: string, password: string) => {
+      if (!auth) {
+        throw { code: 'auth/firebase-not-configured' };
+      }
       const credential = await createUserWithEmailAndPassword(
         auth,
         email,
@@ -899,17 +912,24 @@ export default function App() {
   );
 
   const handleSendPasswordReset = useCallback(async (email: string) => {
+    if (!auth) {
+      throw { code: 'auth/firebase-not-configured' };
+    }
     await sendPasswordResetEmail(auth, email);
   }, []);
 
   const handleSignOut = useCallback(async () => {
+    if (!auth) {
+      setShowPreload(true);
+      return;
+    }
     await signOut(auth);
     setShowPreload(true);
     setExportNotice('Você saiu da sua conta.');
   }, []);
 
   const handleResendVerification = useCallback(async () => {
-    if (!auth.currentUser) return;
+    if (!auth?.currentUser) return;
     try {
       await sendEmailVerification(auth.currentUser);
       setExportNotice('Novo e-mail de verificação enviado!');
