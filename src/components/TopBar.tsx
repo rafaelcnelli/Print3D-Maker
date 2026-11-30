@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
 import {
   Box,
   Check,
@@ -7,6 +8,9 @@ import {
   FileCode2,
   FolderOpen,
   Layers,
+  LogIn,
+  LogOut,
+  Mail,
   Menu,
   MonitorSmartphone,
   Moon,
@@ -15,6 +19,7 @@ import {
   Sun,
   X,
 } from 'lucide-react';
+import { getUserInitials } from '../core/authValidation';
 import { TEMPLATE_ORDER, TEMPLATES } from '../core/projectDefaults';
 import type {
   BuildPlateSize,
@@ -37,12 +42,15 @@ interface TopBarProps {
   costSettings: CostCalculatorSettings;
   isPWAInstalled: boolean;
   savedProjectsCount: number;
+  currentUser: User | null;
   onSelectTemplate: (template: TemplateId) => void;
   onChangeBuildPlate: (next: BuildPlateSize) => void;
   onChangeCostSettings: (next: CostCalculatorSettings) => void;
   onToggleTheme: () => void;
   onOpenPWAInstall: () => void;
   onOpenPreload: () => void;
+  onSignOut: () => void;
+  onResendVerification: () => void;
   onOpenSaveModal: () => void;
   onOpenSavedProjects: () => void;
   onDownload3MF: () => void;
@@ -60,12 +68,15 @@ export function TopBar({
   costSettings,
   isPWAInstalled,
   savedProjectsCount,
+  currentUser,
   onSelectTemplate,
   onChangeBuildPlate,
   onChangeCostSettings,
   onToggleTheme,
   onOpenPWAInstall,
   onOpenPreload,
+  onSignOut,
+  onResendVerification,
   onOpenSaveModal,
   onOpenSavedProjects,
   onDownload3MF,
@@ -76,21 +87,32 @@ export function TopBar({
   const isDark = theme === 'dark';
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [downloadMenuOpen, setDownloadMenuOpen] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const downloadMenuRef = useRef<HTMLDivElement | null>(null);
+  const accountMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!downloadMenuOpen) return;
+    if (!downloadMenuOpen && !accountMenuOpen) return;
     const handlePointerDown = (e: MouseEvent) => {
       if (
+        downloadMenuOpen &&
         downloadMenuRef.current &&
         !downloadMenuRef.current.contains(e.target as Node)
       ) {
         setDownloadMenuOpen(false);
       }
+      if (
+        accountMenuOpen &&
+        accountMenuRef.current &&
+        !accountMenuRef.current.contains(e.target as Node)
+      ) {
+        setAccountMenuOpen(false);
+      }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setDownloadMenuOpen(false);
+        setAccountMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', handlePointerDown);
@@ -99,7 +121,7 @@ export function TopBar({
       document.removeEventListener('mousedown', handlePointerDown);
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [downloadMenuOpen]);
+  }, [downloadMenuOpen, accountMenuOpen]);
 
   // Close mobile sidebar drawer on Escape or when resizing to desktop (lg >= 1024px)
   useEffect(() => {
@@ -163,7 +185,7 @@ export function TopBar({
         {/* Zone 2: Desktop single-line project template links (lg+) */}
         <nav
           aria-label="Projetos prontos"
-          className="hidden lg:flex items-center gap-1 xl:gap-2 overflow-x-auto no-scrollbar min-w-0"
+          className="hidden lg:flex items-center gap-0.5 xl:gap-1.5 overflow-x-auto no-scrollbar min-w-0"
         >
           {TEMPLATE_ORDER.map((id) => {
             const meta = TEMPLATES[id];
@@ -174,7 +196,7 @@ export function TopBar({
                 type="button"
                 onClick={() => onSelectTemplate(id)}
                 aria-current={isActive ? 'page' : undefined}
-                className={`relative h-14 px-1.5 xl:px-1 text-xs xl:text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D93848] focus-visible:ring-inset ${
+                className={`relative h-14 px-1.5 xl:px-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D93848] focus-visible:ring-inset ${
                   isActive
                     ? 'text-[#171A21] dark:text-[#F8FAFC]'
                     : 'text-[#5A6375] dark:text-[#94A3B8] hover:text-[#171A21] dark:hover:text-[#F1F5F9]'
@@ -273,6 +295,118 @@ export function TopBar({
               <Moon className="w-4 h-4 text-[#374151]" aria-hidden="true" />
             )}
           </button>
+
+          {/* Account Menu or Sign-In Trigger */}
+          {currentUser ? (
+            <div ref={accountMenuRef} className="relative shrink-0">
+              <button
+                type="button"
+                data-testid="topbar-account-btn"
+                onClick={() => setAccountMenuOpen((prev) => !prev)}
+                aria-expanded={accountMenuOpen}
+                aria-haspopup="menu"
+                aria-label="Menu da conta conectada"
+                title={currentUser.displayName || currentUser.email || 'Minha conta'}
+                className="inline-flex items-center gap-1.5 h-10 sm:h-9 px-1.5 sm:px-2 rounded-xl sm:rounded-lg border border-[#D5DCE6] dark:border-[#2C3649] bg-[#F7F9FC] dark:bg-[#1C2332] hover:bg-[#EDF1F7] dark:hover:bg-[#252F42] text-[#171A21] dark:text-[#E2E8F0] transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D93848]"
+              >
+                {currentUser.photoURL ? (
+                  <img
+                    src={currentUser.photoURL}
+                    alt={currentUser.displayName || 'Avatar'}
+                    referrerPolicy="no-referrer"
+                    className="w-6 h-6 rounded-full object-cover shrink-0"
+                  />
+                ) : (
+                  <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[#D93848] text-white font-display text-[11px] font-bold shrink-0">
+                    {getUserInitials(currentUser.displayName, currentUser.email)}
+                  </span>
+                )}
+                <ChevronDown
+                  className={`hidden sm:block w-3.5 h-3.5 text-[#64748B] transition-transform ${
+                    accountMenuOpen ? 'rotate-180' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
+
+              {accountMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label="Opções da conta"
+                  data-testid="topbar-account-menu"
+                  className="fixed inset-x-3 top-16 sm:inset-x-auto sm:top-auto sm:absolute sm:right-0 sm:mt-2 sm:w-64 rounded-xl border border-[#D5DCE6] dark:border-[#2B3548] bg-white dark:bg-[#161B26] shadow-[0_18px_44px_-12px_rgba(15,23,42,0.28)] dark:shadow-[0_20px_48px_-12px_rgba(0,0,0,0.65)] p-2 z-40 space-y-1"
+                >
+                  <div className="px-2.5 py-2 border-b border-[#E5E9F0] dark:border-[#262E3E]">
+                    <div className="text-xs font-bold text-[#171A21] dark:text-[#F8FAFC] truncate">
+                      {currentUser.displayName || 'Maker Print3D'}
+                    </div>
+                    <div className="text-[11px] text-[#5A6375] dark:text-[#94A3B8] truncate">
+                      {currentUser.email}
+                    </div>
+                    <div className="mt-1 text-[10px] font-medium text-[#159A6E] dark:text-[#34D399]">
+                      {currentUser.emailVerified
+                        ? 'Projetos sincronizados na nuvem'
+                        : 'Aguardando confirmação de e-mail'}
+                    </div>
+                  </div>
+
+                  {!currentUser.emailVerified && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        onResendVerification();
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-left text-xs font-medium text-[#B45309] dark:text-[#FDE68A] hover:bg-[#FFFBEB] dark:hover:bg-[#2A2111] transition-colors cursor-pointer"
+                    >
+                      <Mail className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>Reenviar verificação de e-mail</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      onOpenPreload();
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-left text-xs font-medium text-[#171A21] dark:text-[#E2E8F0] hover:bg-[#F3F6FA] dark:hover:bg-[#1E2636] transition-colors cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-[#D93848] shrink-0" aria-hidden="true" />
+                    <span>Página inicial</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="topbar-signout-btn"
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      onSignOut();
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-left text-xs font-semibold text-[#DC2626] dark:text-[#F87171] hover:bg-[#FEF2F2] dark:hover:bg-[#2D161A] transition-colors cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>Sair da conta</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <button
+              type="button"
+              data-testid="topbar-login-btn"
+              onClick={onOpenPreload}
+              aria-label="Entrar ou criar conta"
+              title="Entrar ou criar conta"
+              className="hidden sm:inline-flex items-center gap-1.5 h-9 px-2.5 rounded-lg border border-[#D5DCE6] dark:border-[#2C3649] bg-[#F7F9FC] dark:bg-[#1C2332] hover:bg-[#EDF1F7] dark:hover:bg-[#252F42] text-[#171A21] dark:text-[#E2E8F0] text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D93848]"
+            >
+              <LogIn className="w-3.5 h-3.5 text-[#D93848] dark:text-[#E84C5C] shrink-0" aria-hidden="true" />
+              <span className="hidden xl:inline">Entrar</span>
+            </button>
+          )}
 
           {/* Download Menu Dropdown (3MF, STL, OBJ) */}
           <div ref={downloadMenuRef} className="relative shrink-0">
@@ -571,7 +705,60 @@ export function TopBar({
                 </button>
               )}
 
-              {/* Reopen Welcome / Preload Screen */}
+              {/* Account / Auth Access Row */}
+              {currentUser ? (
+                <div className="p-3 rounded-xl border border-[#DCE2EC] dark:border-[#262E3E] bg-white dark:bg-[#161B26] space-y-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {currentUser.photoURL ? (
+                      <img
+                        src={currentUser.photoURL}
+                        alt={currentUser.displayName || 'Avatar'}
+                        referrerPolicy="no-referrer"
+                        className="w-9 h-9 rounded-full object-cover shrink-0"
+                      />
+                    ) : (
+                      <span className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-[#D93848] text-white font-display text-xs font-bold shrink-0">
+                        {getUserInitials(currentUser.displayName, currentUser.email)}
+                      </span>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-bold text-[#171A21] dark:text-[#F8FAFC] truncate">
+                        {currentUser.displayName || 'Maker Print3D'}
+                      </div>
+                      <div className="text-[11px] text-[#5A6375] dark:text-[#94A3B8] truncate">
+                        {currentUser.email}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="mobile-signout-btn"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      onSignOut();
+                    }}
+                    className="w-full flex items-center justify-center gap-2 h-10 px-3 rounded-xl border border-[#EF4444]/35 bg-[#FEF2F2] dark:bg-[#2D161A] text-[#DC2626] dark:text-[#F87171] text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Sair da conta</span>
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="mobile-open-auth-btn"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onOpenPreload();
+                  }}
+                  className="w-full flex items-center justify-center gap-2 h-11 px-3.5 rounded-xl bg-[#D93848] hover:bg-[#BE2B3A] text-white text-sm font-semibold transition-colors cursor-pointer"
+                >
+                  <LogIn className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Entrar ou criar conta</span>
+                </button>
+              )}
+
+              {/* Reopen Welcome / Landing Screen */}
               <button
                 type="button"
                 data-testid="mobile-open-preload-btn"

@@ -1,17 +1,35 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+  type User,
+} from 'firebase/auth';
+import { AuthLandingScreen } from './components/AuthLandingScreen';
 import { ControlDock } from './components/ControlDock';
 import {
   ImageVectorizeModal,
   type ApprovedVectorizeResult,
   type ImageVectorizeDraft,
 } from './components/ImageVectorizeModal';
-import { PreloadScreen } from './components/PreloadScreen';
 import { PWAInstallModal } from './components/PWAInstallModal';
 import { SavedProjectsModal } from './components/SavedProjectsModal';
 import { SaveProjectModal } from './components/SaveProjectModal';
 import { SelectionMeasureCard } from './components/SelectionMeasureCard';
 import { TopBar } from './components/TopBar';
 import { Viewport3D, type Viewport3DHandle } from './components/Viewport3D';
+import {
+  deleteCloudProject,
+  saveCloudProject,
+  subscribeUserProjects,
+  syncUserProfileDocument,
+} from './core/cloudProjectsService';
+import { auth, googleProvider } from './firebase';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall';
 import {
   applyInfillToMetrics,
@@ -47,6 +65,7 @@ import {
   loadAllSavedProjects,
   persistSavedProject,
   removeSavedProject,
+  sortSavedProjects,
   upsertSavedProjectInList,
   type SavedProject,
 } from './core/savedProjectsStore';
@@ -187,7 +206,16 @@ export default function App() {
   const [pieceSelected, setPieceSelected] = useState(false);
   const [lockProportions, setLockProportions] = useState(true);
   const [vectorizeDraft, setVectorizeDraft] = useState<ImageVectorizeDraft | null>(null);
-  const [showPreload, setShowPreload] = useState(true);
+  const [showPreload, setShowPreload] = useState(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return params.get('autostart') !== '1';
+    } catch {
+      return true;
+    }
+  });
+  const [currentUser, setCurrentUser] = useState<User | null>(() => auth.currentUser);
+  const [authLoading, setAuthLoading] = useState(true);
   const [showPWAInstallModal, setShowPWAInstallModal] = useState(false);
   const [savedProjects, setSavedProjects] = useState<SavedProject[]>([]);
   const [activeSavedProjectId, setActiveSavedProjectId] = useState<string | null>(null);
@@ -305,7 +333,28 @@ export default function App() {
     setExportNotice('Ação refeita (Ctrl+Y).');
   }, []);
 
-  // Load explicitly saved projects from local IndexedDB/storage on mount
+  // Listen to Firebase Auth state and auto-enter studio on initial signed-in boot
+  const initialAuthHandledRef = useRef(false);
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setCurrentUser(user);
+      setAuthLoading(false);
+      if (!initialAuthHandledRef.current) {
+        initialAuthHandledRef.current = true;
+        if (user) {
+          setShowPreload(false);
+        }
+      }
+      if (user && user.emailVerified) {
+        void syncUserProfileDocument(user).catch(() => {
+          // Non-fatal profile sync error logged in handleFirestoreError
+        });
+      }
+    });
+    return () => unsubscribe();
+  }, []);
+
+  // Load saved projects from local storage and sync with Firestore when verified
   useEffect(() => {
     let active = true;
     void loadAllSavedProjects().then((loaded) => {
@@ -313,10 +362,41 @@ export default function App() {
         setSavedProjects(loaded);
       }
     });
+
+    if (!currentUser || !currentUser.emailVerified) {
+      return () => {
+        active = false;
+      };
+    }
+
+    const unsubscribe = subscribeUserProjects(
+      currentUser,
+      (cloudProjects) => {
+        if (!active) return;
+        setSavedProjects((localProjects) => {
+          const mergedById = new Map<string, SavedProject>();
+          for (const item of localProjects) {
+            mergedById.set(item.id, item);
+          }
+          for (const item of cloudProjects) {
+            const existing = mergedById.get(item.id);
+            if (!existing || item.updatedAt >= existing.updatedAt) {
+              mergedById.set(item.id, item);
+            }
+          }
+          return sortSavedProjects(Array.from(mergedById.values()));
+        });
+      },
+      () => {
+        // Ignore transient sync interruptions when offline
+      }
+    );
+
     return () => {
       active = false;
+      unsubscribe();
     };
-  }, []);
+  }, [currentUser]);
 
   // Keyboard shortcuts: Ctrl+Z / Ctrl+Y (Undo/Redo), "H" toggles Zen Mode, "Escape" deselects piece
   useEffect(() => {
@@ -727,13 +807,18 @@ export default function App() {
       setActiveSavedProjectId(saved.id);
       setShowSaveModal(false);
       void persistSavedProject(saved);
+      if (currentUser && currentUser.emailVerified) {
+        void saveCloudProject(currentUser, saved).catch(() => {
+          // Local copy already persisted
+        });
+      }
       setExportNotice(
         updatedExisting
           ? `Projeto "${saved.name}" atualizado nos Projetos salvos.`
           : `Projeto "${saved.name}" salvo com sucesso.`
       );
     },
-    [savedProjects, config, buildPlate]
+    [savedProjects, config, buildPlate, currentUser]
   );
 
   const handleLoadSavedProject = useCallback(
@@ -756,10 +841,82 @@ export default function App() {
       setSavedProjects((prev) => prev.filter((p) => p.id !== projectId));
       setActiveSavedProjectId((prevId) => (prevId === projectId ? null : prevId));
       void removeSavedProject(projectId);
+      if (currentUser && currentUser.emailVerified) {
+        void deleteCloudProject(currentUser, projectId).catch(() => {
+          // Local deletion already applied
+        });
+      }
       setExportNotice('Projeto removido dos Projetos salvos.');
+    },
+    [currentUser]
+  );
+
+  const handleSignInWithGoogle = useCallback(async () => {
+    const credential = await signInWithPopup(auth, googleProvider);
+    if (credential.user.emailVerified) {
+      void syncUserProfileDocument(credential.user).catch(() => {});
+    }
+    setShowPreload(false);
+    setExportNotice(
+      `Bem-vindo, ${credential.user.displayName || credential.user.email || 'Maker'}!`
+    );
+  }, []);
+
+  const handleLoginWithEmail = useCallback(
+    async (email: string, password: string) => {
+      const credential = await signInWithEmailAndPassword(auth, email, password);
+      if (credential.user.emailVerified) {
+        void syncUserProfileDocument(credential.user).catch(() => {});
+      }
+      setShowPreload(false);
+      setExportNotice(
+        `Sessão iniciada como ${credential.user.displayName || credential.user.email || 'Maker'}.`
+      );
     },
     []
   );
+
+  const handleRegisterWithEmail = useCallback(
+    async (displayName: string, email: string, password: string) => {
+      const credential = await createUserWithEmailAndPassword(
+        auth,
+        email,
+        password
+      );
+      await updateProfile(credential.user, { displayName });
+      try {
+        await sendEmailVerification(credential.user);
+      } catch {
+        // Non-blocking verification email trigger
+      }
+      setCurrentUser({ ...credential.user, displayName } as User);
+      setShowPreload(false);
+      setExportNotice(
+        `Conta criada para ${displayName}! Confira seu e-mail para ativar a nuvem.`
+      );
+    },
+    []
+  );
+
+  const handleSendPasswordReset = useCallback(async (email: string) => {
+    await sendPasswordResetEmail(auth, email);
+  }, []);
+
+  const handleSignOut = useCallback(async () => {
+    await signOut(auth);
+    setShowPreload(true);
+    setExportNotice('Você saiu da sua conta.');
+  }, []);
+
+  const handleResendVerification = useCallback(async () => {
+    if (!auth.currentUser) return;
+    try {
+      await sendEmailVerification(auth.currentUser);
+      setExportNotice('Novo e-mail de verificação enviado!');
+    } catch {
+      setExportNotice('Aguarde alguns instantes antes de reenviar o e-mail.');
+    }
+  }, []);
 
   const activeMeta = TEMPLATES[config.template];
 
@@ -774,12 +931,15 @@ export default function App() {
         costSettings={costSettings}
         isPWAInstalled={isInstalled}
         savedProjectsCount={savedProjects.length}
+        currentUser={currentUser}
         onSelectTemplate={handleSelectTemplate}
         onChangeBuildPlate={handleChangeBuildPlate}
         onChangeCostSettings={setCostSettings}
         onToggleTheme={handleToggleTheme}
         onOpenPWAInstall={handleOpenPWAInstall}
         onOpenPreload={() => setShowPreload(true)}
+        onSignOut={() => void handleSignOut()}
+        onResendVerification={() => void handleResendVerification()}
         onOpenSaveModal={() => setShowSaveModal(true)}
         onOpenSavedProjects={() => setShowSavedProjectsModal(true)}
         onDownload3MF={handleDownload3MF}
@@ -881,12 +1041,21 @@ export default function App() {
         />
       )}
 
-      {/* Pre-load Splash Screen with Logo & PWA Install CTA */}
-      <PreloadScreen
+      {/* Initial Cadastro / Login & Google Quick Access Landing Page */}
+      <AuthLandingScreen
         visible={showPreload}
+        theme={theme}
+        currentUser={currentUser}
+        authLoading={authLoading}
         isInstallable={isInstallable}
         isInstalled={isInstalled}
+        onToggleTheme={handleToggleTheme}
         onInstallClick={handleOpenPWAInstall}
+        onSignInWithGoogle={handleSignInWithGoogle}
+        onLoginWithEmail={handleLoginWithEmail}
+        onRegisterWithEmail={handleRegisterWithEmail}
+        onSendPasswordReset={handleSendPasswordReset}
+        onSignOut={handleSignOut}
         onEnterStudio={() => setShowPreload(false)}
       />
 
